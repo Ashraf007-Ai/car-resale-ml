@@ -6,7 +6,7 @@ secondaryBackgroundColor = "#0f1630"
 textColor = "#e6f1ff"
 
 [server]
-headless = true
+headless = false
 runOnSave = false
 
 [browser]

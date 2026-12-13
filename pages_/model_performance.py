@@ -1,4 +1,5 @@
 """Model comparison, confusion matrices, feature importance."""
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
@@ -14,11 +15,11 @@ def render(df, bundle) -> None:
     best = clf.loc[clf["test_acc"].idxmax()]
     kpi_cards.render([
         ("🌲", "Random Forest R²", f"{bundle['r2']:.3f}", "price regression"),
-        ("📏", "Mean abs. error", fmt_inr(bundle["mae"]), "on the test set"),
+        ("📏", "Lowest error", fmt_inr(reg["mae"].min()), reg.loc[reg["mae"].idxmin(), "model"]),
         ("🎯", f"{best['model']} accuracy", f"{best['test_acc']:.1%}", f"Macro F1 {best['f1_macro']:.3f}"),
         ("🎲", "Baseline accuracy", f"{bundle['baseline']:.1%}", "always guess the majority"),
     ])
-    t1, t2, t3 = st.tabs(["📈 Regression", "🧩 Classification", "🔬 Diagnostics"])
+    t1, t2, t3, t4 = st.tabs(["📈 Regression", "🧩 Classification", "🔬 Diagnostics", "🔤 Model-name words"])
     with t1:
         c1, c2 = st.columns(2)
         with c1:
@@ -68,5 +69,35 @@ def render(df, bundle) -> None:
             fig = px.bar(imp, x="importance", y="feature", orientation="h", color="importance", color_continuous_scale=charts.SCALE)
             fig.update_layout(coloraxis_showscale=False, xaxis_title="Importance", yaxis_title="")
             charts.show(charts.style(fig, "Feature importance (Random Forest)"), "mp_imp")
-        styles.note("Engine power and registration year dominate the price. Adding the <b>model family</b> lifted Linear Regression "
-                    "from R² 0.80 to 0.85, and the SVM classifier is the best at sorting cars into price classes.")
+        prog = bundle["progression"]["r2"].round(2).tolist()
+        styles.note("Engine power and registration year dominate the price. Linear Regression improved step by step "
+                    f"(R² {prog[0]}, then {prog[1]} with the log price, then {prog[2]} with the model family). "
+                    "Random Forest has the best R², and Ridge with the model-name words has the lowest error.")
+    with t4:
+        cv, rr, cc = bundle["notebook_cv"], reg.set_index("model"), clf.set_index("model")
+        styles.note("The model name holds the <b>version</b> of the car (for example <i>Alpha</i>, <i>VXI</i>, <i>Diesel</i>), and the "
+                    "version changes the price. <b>TF-IDF</b> turns those words into columns (words in fewer than 3 cars are ignored). "
+                    "The words are learned only on the training rows, so there is no leakage.")
+        c1, c2 = st.columns(2)
+        with c1:
+            names = ["SVM", "SVM + words"]
+            d = pd.DataFrame({"Model": names, "CV macro F1 (notebook)": [cv["svm"][0], cv["svm"][1]],
+                              "Test accuracy": [cc.loc[n, "test_acc"] for n in names],
+                              "Test macro F1": [cc.loc[n, "f1_macro"] for n in names]}).round(4)
+            m = d.melt(id_vars="Model", var_name="metric", value_name="score")
+            fig = px.bar(m, x="metric", y="score", color="Model", barmode="group", text=m["score"].round(3))
+            fig.update_layout(yaxis_range=[0.8, 0.95], xaxis_title="", yaxis_title="Score")
+            charts.show(charts.style(fig, "Classification: SVM with and without words"), "mp_w_clf")
+            charts.table(d)
+        with c2:
+            names = ["Linear Regression (log)", "Ridge (log) + words"]
+            d = pd.DataFrame({"Model": names, "CV R² (notebook)": [cv["ridge"][0], cv["ridge"][1]],
+                              "Test R²": [rr.loc[n, "r2"] for n in names],
+                              "Test MAE (₹)": [round(rr.loc[n, "mae"]) for n in names]})
+            fig = px.bar(d, x="Model", y="Test MAE (₹)", color="Model", text=d["Test MAE (₹)"].map(lambda v: f"{v:,.0f}"))
+            fig.update_layout(showlegend=False, xaxis_title="", yaxis_title="MAE (₹)")
+            charts.show(charts.style(fig, "Regression: error with and without words"), "mp_w_reg")
+            charts.table(d)
+        styles.note("<b>Why Ridge and not Linear Regression?</b> With thousands of word columns, plain Linear Regression can be unstable "
+                    "(its cross-validation R² became negative in the notebook). Ridge keeps the numbers small. The value "
+                    "<code>alpha = 3</code> was not tuned.")

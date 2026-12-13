@@ -7,6 +7,7 @@ import plotly.express as px
 import streamlit as st
 
 from components import animations, charts, styles
+from utils import clustering
 from utils.helpers import REF_YEAR, fmt_full, fmt_inr, safe_mode
 from utils.model import CLASSES, predict_one
 
@@ -26,6 +27,8 @@ def render(df, bundle) -> None:
     fams = df.loc[df["brand"] == brand, "model_family"].value_counts().index.tolist()
     fam = c2.selectbox("Model family", fams, key=f"pp_fam_{brand}")
     sub = df[df["model_family"] == fam]
+    variants = sub["model_name"].dropna().value_counts().index.tolist() or [fam]
+    variant = st.selectbox("Variant / trim (model name)", variants, key=f"pp_var_{fam}")
     k = f"{fam}"  # widget keys change with the model so defaults follow it
 
     y0, y1 = int(df["registered_year"].min()), REF_YEAR
@@ -79,11 +82,13 @@ def render(df, bundle) -> None:
                "seats": seats, "mileage": np.nan if electric else mil, "mileage_was_missing": int(electric),
                "insurance": ins, "transmission_type": trans, "owner_type": owner, "fuel_type": fuel,
                "mileage_unit": np.nan if electric else (safe_mode(unit_s, "kmpl")), "city": city, "brand": brand,
-               "body_type": body, "model_family": fam}
+               "body_type": body, "model_family": fam, "model_name": variant}
         try:
             res = predict_one(bundle, row)
+            seg = clustering.predict_segment(clustering.compute(df, len(df)), row)
             time.sleep(1.1)
-            st.session_state["pp_result"] = {"res": res, "brand": brand, "fam": fam, "year": year, "kms": kms}
+            st.session_state["pp_result"] = {"res": res, "brand": brand, "fam": fam, "year": year, "kms": kms,
+                                             "variant": variant, "segment": seg}
             st.session_state["pp_celebrate"] = True
         except Exception as exc:  # never show a raw traceback
             st.session_state.pop("pp_result", None)
@@ -106,7 +111,7 @@ def _show(df, bundle, out) -> None:
 
     styles.section("Your estimate", "🏁")
     st.markdown(f'<div class="bigprice">{fmt_inr(price)}</div><div style="color:#9fb6e0">{fmt_full(price)} '
-                f'&nbsp;|&nbsp; {out["brand"]} {fam.replace(out["brand"], "").strip()} ({year})</div>', unsafe_allow_html=True)
+                f'&nbsp;|&nbsp; {out["brand"]} {fam.replace(out["brand"], "").strip()} ({year}) &middot; {out.get("variant", "")}</div>', unsafe_allow_html=True)
 
     lo, hi = max(price - mae, price * 0.5), price + mae
     peers = df[(df["model_family"] == fam) & (df["registered_year"].between(year - 1, year + 1))]
@@ -117,7 +122,8 @@ def _show(df, bundle, out) -> None:
     badge = ("bg-up", f"▲ {diff:.0%} above the market median") if diff > .05 else (
         ("bg-dn", f"▼ {abs(diff):.0%} below the market median") if diff < -.05 else ("bg-eq", "● In line with the market"))
     st.markdown(f'<span class="badge {badge[0]}">{badge[1]}</span>'
-                f'<span class="badge bg-eq">Price class: {res["class"].upper()}</span>', unsafe_allow_html=True)
+                f'<span class="badge bg-eq">Price class: {res["class"].upper()}</span>'
+                f'<span class="badge bg-eq">Segment: {out.get("segment", "-")}</span>', unsafe_allow_html=True)
 
     c1, c2 = st.columns([1.2, 1])
     with c1:
@@ -136,7 +142,7 @@ def _show(df, bundle, out) -> None:
                      text=[f"{p[c]:.0%}" for c in CLASSES])
         fig.update_layout(showlegend=False, xaxis_title="", yaxis_title="Probability", yaxis_range=[0, 1])
         charts.show(charts.style(fig, "Price-class probabilities", 320), "pp_proba")
-    st.caption(f"Range = prediction ± the model's average error ({fmt_inr(mae)}). Linear-regression second opinion: {fmt_inr(res['second'])}. "
+    st.caption(f"Range = prediction ± the model's average error ({fmt_inr(mae)}). Second opinion (Ridge with model-name words): {fmt_inr(res['second'])}. "
                f"Class cut-offs: low < {fmt_inr(q1)} < medium < {fmt_inr(q2)} < large.")
 
     fam_df = df[df["model_family"] == fam]

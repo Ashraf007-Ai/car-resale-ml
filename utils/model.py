@@ -10,8 +10,9 @@ import pandas as pd
 import streamlit as st
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, mean_absolute_error, r2_score
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
@@ -29,8 +30,24 @@ CAT = ["insurance", "transmission_type", "owner_type", "fuel_type", "mileage_uni
 CAT_FE = CAT + ["model_family"]
 FEATURES = NUM + CAT_FE
 CLASSES = ["low", "medium", "large"]
-BUNDLE_VERSION = 3
+BUNDLE_VERSION = 4
 BUNDLE_PATH = MODEL_DIR / "bundle.joblib"
+
+
+TEXT = "model_name"
+FRAME_COLS = FEATURES + [TEXT]
+# Cross-validation numbers reported in the notebook (5-fold, train data only); shown on the Model Performance page.
+NOTEBOOK_CV = {"svm": (0.8973, 0.9062), "ridge": (0.9175, 0.9276)}
+
+
+def prep_txt(scale: bool) -> ColumnTransformer:
+    """Same preprocessing as prep(), plus TF-IDF on the model name (words in < 3 cars are ignored)."""
+    n = [("imp", SimpleImputer(strategy="median"))]
+    if scale:
+        n.append(("sc", StandardScaler()))
+    c = [("imp", SimpleImputer(strategy="most_frequent")), ("oh", OneHotEncoder(handle_unknown="ignore"))]
+    return ColumnTransformer([("n", Pipeline(n), NUM), ("c", Pipeline(c), CAT_FE),
+                              ("t", TfidfVectorizer(min_df=3), TEXT)])
 
 
 def prep(scale: bool, cats=CAT_FE) -> ColumnTransformer:
@@ -49,7 +66,8 @@ def _log_lr(cats=CAT_FE, log=True):
 
 
 def _frame(df: pd.DataFrame) -> pd.DataFrame:
-    X = df[FEATURES].copy()
+    X = df.reindex(columns=FRAME_COLS).copy()
+    X[TEXT] = X[TEXT].fillna("").astype(str)
     for c in CAT_FE:
         X[c] = X[c].astype(object).where(X[c].notna(), np.nan)
     for c in NUM:
@@ -88,6 +106,8 @@ def train_bundle(df: pd.DataFrame) -> dict:
         "Decision Tree": Pipeline([("p", prep(False)), ("m", DecisionTreeRegressor(max_depth=10, random_state=42))]),
         "Random Forest": Pipeline([("p", prep(False)), ("m", RandomForestRegressor(
             100, min_samples_leaf=3, random_state=42, n_jobs=-1))]),
+        "Ridge (log) + words": TransformedTargetRegressor(
+            regressor=Pipeline([("p", prep_txt(True)), ("m", Ridge(alpha=3))]), func=np.log1p, inverse_func=np.expm1),
     }
     reg_rows, preds = [], {}
     for nm, m in reg.items():
@@ -112,6 +132,7 @@ def train_bundle(df: pd.DataFrame) -> dict:
         "Random Forest": Pipeline([("p", prep(False)), ("m", RandomForestClassifier(
             100, min_samples_leaf=3, max_features=0.5, random_state=42, n_jobs=-1))]),
         "SVM": Pipeline([("p", prep(True)), ("m", SVC(C=30, gamma=0.01))]),
+        "SVM + words": Pipeline([("p", prep_txt(True)), ("m", SVC(C=30, gamma=0.01))]),
     }
     clf_rows, cms = [], {}
     for nm, m in clf.items():
@@ -135,7 +156,7 @@ def train_bundle(df: pd.DataFrame) -> dict:
         "cms": cms, "baseline": baseline, "importance": _importances(rf), "sample": sample,
         "mae": float(reg_res.set_index("model").loc["Random Forest", "mae"]),
         "r2": float(reg_res.set_index("model").loc["Random Forest", "r2"]),
-        "cutoffs": (q1, q2),
+        "cutoffs": (q1, q2), "notebook_cv": NOTEBOOK_CV,
     }
 
 
@@ -170,9 +191,9 @@ def predict_one(bundle: dict, row: dict) -> dict:
     """Predict price, price class and class probabilities for a single car."""
     X = _frame(pd.DataFrame([row]))
     price = float(bundle["reg"]["Random Forest"].predict(X)[0])
-    second = float(bundle["reg"]["Linear Regression (log)"].predict(X)[0])
+    second = float(bundle["reg"]["Ridge (log) + words"].predict(X)[0])
     price = max(price, 50_000.0)
-    cls = str(bundle["clf"]["SVM"].predict(X)[0])
+    cls = str(bundle["clf"]["SVM + words"].predict(X)[0])
     rf = bundle["clf"]["Random Forest"]
     proba = dict(zip(rf.classes_, rf.predict_proba(X)[0]))
     return {"price": price, "second": max(second, 50_000.0), "class": cls,

@@ -5,17 +5,17 @@ st.set_page_config(page_title="AutoVista | Car Resale Intelligence", page_icon="
                    initial_sidebar_state="expanded")
 
 from components import animations, styles  # noqa: E402
-from pages_ import (brand_explorer, landing_page, market_analysis, model_performance, overview,  # noqa: E402
+from pages_ import (brand_explorer, car_segments, landing_page, market_analysis, model_performance, overview,  # noqa: E402
                     price_predictor)
 from utils import model  # noqa: E402
 from utils.data_loader import load_clean_data  # noqa: E402
 
 PAGES = {
     "Home": landing_page, "Overview": overview, "Market Analysis": market_analysis,
-    "Brand Explorer": brand_explorer, "Model Performance": model_performance, "AI Price Predictor": price_predictor,
+    "Brand Explorer": brand_explorer, "Car Segments": car_segments, "Model Performance": model_performance, "AI Price Predictor": price_predictor,
 }
 ICONS = {"Home": "🏁", "Overview": "📊", "Market Analysis": "📈", "Brand Explorer": "🏷️",
-         "Model Performance": "🧠", "AI Price Predictor": "🤖"}
+         "Car Segments": "🧩", "Model Performance": "🧠", "AI Price Predictor": "🤖"}
 
 styles.inject()
 if st.session_state.get("nav") not in PAGES:
